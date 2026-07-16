@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "snowroute"
+version = "1.0.0"
+description = "Snowplow routing for Montreal boroughs: four routing strategies, a cost model and a fleet-size trade-off."
+requires-python = ">=3.11"
+dependencies = ["networkx>=3.0", "numpy>=1.24", "scipy>=1.10"]
+
+[project.optional-dependencies]
+plots = ["matplotlib>=3.7"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+snowroute = "snowroute.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["snowroute*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: runs on the real Montreal network (a few seconds each)"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]

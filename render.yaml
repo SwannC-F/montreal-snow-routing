@@ -1,0 +1,9 @@
+# A static site: the page and its precomputed data, no server to sleep.
+services:
+  - type: web
+    name: montreal-snow-routing
+    runtime: static
+    staticPublishPath: ./site
+    buildCommand: ""
+    branch: main
+    autoDeploy: true
