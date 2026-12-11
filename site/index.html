@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Clearing Montreal's streets: how many snowplows, which routes</title>
-  <meta name="description" content="Snowplow routing for Montreal's 19 boroughs: four routing strategies, an editable cost model, and the cheapest fleet that clears every street by a deadline.">
+  <meta name="description" content="Snowplow routing for Montreal's 19 boroughs: what clearing the whole city costs, four routing strategies, an editable cost model, and the cheapest fleet that clears every street by a deadline.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
-<body>
+<body data-mode="city">
   <section class="hero">
     <svg class="watermark" viewBox="2400 0 4800 4800" aria-hidden="true"><use href="#leaf"/></svg>
-    <div id="map" role="img" aria-label="Map of the borough's streets and each plow's route"></div>
+    <div id="map" role="img" aria-label="Map of Montreal's 19 boroughs with the plows each needs"></div>
 
     <div class="card">
       <div class="where">
@@ -30,6 +30,7 @@
       </fieldset>
 
       <div class="fleet" id="fleet" role="group" aria-label="Fleet sizes, time to clear every street and cost. Pick one to see its routes."></div>
+      <div class="fleet city" id="city" role="group" aria-label="Each borough's cheapest fleet, slowest first. Pick one to see its routes."></div>
 
       <div class="choices">
         <label>Streets cleared first<select id="scenario"></select></label>
@@ -47,6 +48,14 @@
       </details>
     </div>
 
+    <div class="legend">
+      <span><i class="ok"></i>Clears every street in time</span>
+      <span><i class="miss"></i>Cannot, even with 12 plows</span>
+      <span><b>3</b>Plows the borough needs</span>
+      <span class="gap">Gaps: other cities on the island, such as Westmount</span>
+      <span class="go">Pick a borough to see its routes.</span>
+    </div>
+
     <div class="player">
       <button type="button" id="play" aria-label="Replay the night">▶</button>
       <span class="clock" id="clock">0 h 00</span>
@@ -58,7 +67,7 @@
 
   <main>
     <section class="compare">
-      <h2>The same fleet, routed four ways</h2>
+      <h2 id="compare-title">The same fleet, routed four ways</h2>
       <p class="sub" id="compare-sub"></p>
       <table id="compare"></table>
     </section>
@@ -83,6 +92,6 @@
     <path id="leaf" d="m4890 4430-45-863a95 95 0 0 1 111-98l859 151-116-320a65 65 0 0 1 20-73l941-762-212-99a65 65 0 0 1-34-79l186-572-542 115a65 65 0 0 1-73-38l-105-247-423 454a65 65 0 0 1-111-57l204-1052-327 189a65 65 0 0 1-91-27l-332-652-332 652a65 65 0 0 1-91 27l-327-189 204 1052a65 65 0 0 1-111 57l-423-454-105 247a65 65 0 0 1-73 38l-542-115 186 572a65 65 0 0 1-34 79l-212 99 941 762a65 65 0 0 1 20 73l-116 320 859-151a95 95 0 0 1 111 98l-45 863z"/>
   </svg>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

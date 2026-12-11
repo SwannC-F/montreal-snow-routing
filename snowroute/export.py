@@ -2,10 +2,13 @@
 
     python -m snowroute.export            # writes site/data/, about 15 minutes
     python -m snowroute.export --borough outremont
+    python -m snowroute.export --city-only   # rebuild the city summaries from the files above
 
 One file per borough and scenario holds the street network (nodes and segments with their
 priority), and for each algorithm and fleet size the measured metrics and each plow's route as
-a list of node indices. The page draws everything from these files: there is no server, so it
+a list of node indices. One small summary per scenario, ``city_{scenario}.json``, keeps only what
+the whole-city view needs: each run's kilometres per plow and its measured metrics, without the
+network or the routes. The page draws everything from these files: there is no server, so it
 opens instantly, and the cost model and the replay run in the browser.
 """
 
@@ -33,6 +36,33 @@ METRICS = (
     "clearance_p3_hours",
 )
 OUT = Path(__file__).resolve().parents[1] / "site" / "data"
+CITY_METRICS = ("fleet_total_distance_km", "deadhead_ratio_pct", "coverage_pct", "clearance_p1_hours", "plow_km")
+
+
+def read_gz(path: Path) -> dict:
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write_city(out: Path) -> None:
+    """Sum up every borough file of each scenario into the small file the whole-city view loads."""
+    for scenario in SCENARIOS:
+        city = {}
+        for slug in boroughs():
+            path = out / f"{slug}_{scenario}.json.gz"
+            if not path.exists():
+                continue
+            data = read_gz(path)
+            city[slug] = {
+                "network_km": data["network_km"],
+                "runs": {
+                    algorithm: {k: {m: run[m] for m in CITY_METRICS} for k, run in by_k.items()}
+                    for algorithm, by_k in data["runs"].items()
+                },
+            }
+        path = out / f"city_{scenario}.json"
+        path.write_text(json.dumps({"scenario": scenario, "boroughs": city}, separators=(",", ":")))
+        print(f"{path.name}: {len(city)} boroughs, {path.stat().st_size / 1e3:.0f} kB")
 
 
 def export_one(borough: str, scenario: str) -> dict:
@@ -75,8 +105,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--borough", action="append", choices=sorted(boroughs()), help="only these boroughs")
+    parser.add_argument("--city-only", action="store_true", help="only rebuild the whole-city summaries")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.city_only:
+        write_city(args.out)
+        return
     points = service_points()
     index = {
         "generated": date.today().isoformat(),
@@ -111,6 +145,7 @@ def main() -> None:
                 f.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode())
             best = min(data["runs"]["chinese_postman"].items(), key=lambda kv: kv[1]["fleet_total_cost"])
             print(f"{path.name}: {path.stat().st_size / 1e3:.0f} kB, cheapest Chinese postman fleet = {best[0]} plows")
+    write_city(args.out)
 
 
 if __name__ == "__main__":

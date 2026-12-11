@@ -75,3 +75,22 @@ def test_ile_des_soeurs_stays_in_verdun() -> None:
     assert km > 150
     assert G.graph["dropped_km"] < 1
     assert 0 < G.graph["joined_km"] < 3
+
+
+def test_the_city_summaries_cover_every_borough_and_match_the_borough_files() -> None:
+    """The whole-city view adds up these summaries: they must hold every borough, and the same runs."""
+    import gzip
+    import json
+    from pathlib import Path
+
+    data = Path(__file__).resolve().parents[1] / "site" / "data"
+    for scenario in ("p1", "p2", "p3"):
+        city = json.loads((data / f"city_{scenario}.json").read_text())["boroughs"]
+        assert set(city) == set(boroughs())
+        with gzip.open(data / f"verdun_{scenario}.json.gz", "rt") as f:
+            verdun = json.load(f)
+        for algorithm, by_k in verdun["runs"].items():
+            for k, run in by_k.items():
+                summary = city["verdun"]["runs"][algorithm][k]
+                assert summary["plow_km"] == run["plow_km"]
+                assert summary["coverage_pct"] == run["coverage_pct"]

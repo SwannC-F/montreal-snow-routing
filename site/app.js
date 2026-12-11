@@ -43,6 +43,9 @@ const pct = (x) => x.toFixed(0) + ' %'
 
 const state = {
   index: null,
+  mode: 'city', // 'city': the 19 boroughs summed up; 'borough': one borough's routes
+  city: null, // the whole-city summary of the current scenario
+  cityAlgo: 'best', // in the city view: each borough's cheapest method, or one method everywhere
   data: null,
   cache: new Map(),
   deadline: 8,
@@ -116,10 +119,11 @@ function measure(run) {
 const feasible = (run) => run.coverage_pct >= 99.9
 
 /** The cheapest method and fleet that clear every street by the deadline, else the fastest. */
-function answer() {
+function answerFor(runs, only = null) {
   let best = null
   let fastest = null
-  for (const [algo, byK] of Object.entries(state.data.runs)) {
+  for (const [algo, byK] of Object.entries(runs)) {
+    if (only && algo !== only) continue
     for (const [k, run] of Object.entries(byK)) {
       if (!feasible(run)) continue
       const item = { algo, k: Number(k), m: measure(run) }
@@ -129,6 +133,8 @@ function answer() {
   }
   return { best, fastest }
 }
+
+const answer = () => answerFor(state.data.runs)
 
 /* ---------- rendering ---------- */
 
@@ -188,12 +194,17 @@ function renderFleet() {
     `<div class="cap"><span>Plows</span><span>Time to clear every street</span><span></span><span>Cost</span></div>` +
     html +
     `<i class="deadline" aria-hidden="true"></i>`
-  const track = $('fleet').querySelector('.track')
-  const left = track.offsetLeft + (state.deadline / max) * track.offsetWidth
-  $('fleet').querySelector('.deadline').style.left = left + 'px'
+  placeDeadline($('fleet'), max)
+}
+
+function placeDeadline(box, max) {
+  const track = box.querySelector('.track')
+  if (!track) return
+  box.querySelector('.deadline').style.left = track.offsetLeft + (state.deadline / max) * track.offsetWidth + 'px'
 }
 
 function renderCompare() {
+  $('compare-title').textContent = 'The same fleet, routed four ways'
   $('compare-sub').textContent =
     `${state.k} plow${state.k > 1 ? 's' : ''} in ${state.data.name}, ${PRIORITY[state.data.scenario]}. ` +
     `Same ${Math.round(state.data.network_km)} km of streets, same fleet: only the routes change.` +
@@ -227,9 +238,92 @@ function renderCostSummary() {
   $('c-speed').value = m.speed
 }
 
+/* ---------- the whole city ---------- */
+
+const methodName = (algo) => (algo === 'best' ? 'each on its cheapest method' : `on ${ALGO[algo].inText} routes`)
+
+/** Each borough's answer under the current deadline, method choice and cost model. */
+function cityRows(only = state.cityAlgo === 'best' ? null : state.cityAlgo) {
+  return Object.entries(state.city.boroughs)
+    .map(([slug, b]) => {
+      const { best, fastest } = answerFor(b.runs, only)
+      return { slug, name: state.index.boroughs[slug].name, short: state.index.boroughs[slug].short, km: b.network_km, pick: best || fastest, meets: Boolean(best) }
+    })
+    .filter((r) => r.pick)
+}
+
+function cityTotals(rows) {
+  let driven = 0
+  let blade = 0
+  for (const r of rows) {
+    driven += r.pick.m.km
+    blade += (r.pick.m.km * r.pick.m.deadhead) / 100
+  }
+  return {
+    plows: rows.reduce((a, r) => a + r.pick.k, 0),
+    cost: rows.reduce((a, r) => a + r.pick.m.cost, 0),
+    last: Math.max(...rows.map((r) => r.pick.m.hours)),
+    onTime: rows.filter((r) => r.meets).length,
+    driven,
+    deadhead: (blade / driven) * 100,
+  }
+}
+
+const list = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`)
+
+function renderCity() {
+  const rows = cityRows().sort((a, b) => b.pick.m.hours - a.pick.m.hours)
+  const t = cityTotals(rows)
+  const n = rows.length
+  const km = rows.reduce((a, r) => a + r.km, 0)
+  $('headline').textContent = `${t.plows} plows, ${money(t.cost)}`
+  let text = `The cheapest fleet in each of Montreal's ${n} boroughs that clears every street within ${state.deadline} hours, ${PRIORITY[state.city.scenario]}, ${methodName(state.cityAlgo)}: ${Math.round(km).toLocaleString('en-US')} km of streets.`
+  const late = rows.filter((r) => !r.meets)
+  if (!late.length) text += ` The last borough is clear after ${clock(t.last)}.`
+  else
+    text += ` ${list(late.map((r) => r.name))} cannot be cleared in time with up to ${state.index.fleet.length} plows: ${late.length > 1 ? 'their' : 'its'} fastest fleet is counted, done in ${list(late.map((r) => clock(r.pick.m.hours)))}.`
+  $('verdict').textContent = text
+
+  for (const b of $('deadline-pills').querySelectorAll('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.h) === state.deadline))
+  $('algorithm').value = state.cityAlgo
+  const max = Math.max(state.deadline, ...rows.map((r) => r.pick.m.hours)) * 1.04
+  $('city').innerHTML =
+    `<div class="cap"><span>Borough</span><span>Time to clear</span><span></span><span>Plows</span><span>Cost</span></div>` +
+    rows
+      .map(
+        (r) => `<button type="button" class="row ${r.meets ? '' : 'late'}" data-b="${r.slug}" title="${r.name}: ${r.pick.k} plow${r.pick.k > 1 ? 's' : ''} on ${ALGO[r.pick.algo].inText} routes. Open its routes.">
+      <span class="name">${r.short}</span><span class="track"><span class="fill" style="width:${((r.pick.m.hours / max) * 100).toFixed(1)}%"></span></span>
+      <span class="t">${clock(r.pick.m.hours)}</span><span class="k">${r.pick.k}</span><span class="c">${money(r.pick.m.cost)}</span></button>`,
+      )
+      .join('') +
+    `<i class="deadline" aria-hidden="true"></i>`
+  placeDeadline($('city'), max)
+  renderCityCompare(km)
+  renderCostSummary()
+  drawCity(rows)
+  saveURL()
+}
+
+function renderCityCompare(km) {
+  $('compare-title').textContent = 'The whole city, routed four ways'
+  $('compare-sub').textContent =
+    `For each method, the cheapest fleet in each borough that clears it within ${state.deadline} hours, ${PRIORITY[state.city.scenario]}, ` +
+    `or its fastest fleet where none does, summed over ${Math.round(km).toLocaleString('en-US')} km of streets.`
+  let html = `<thead><tr><th>Method</th><th>Plows</th><th>Cost</th><th>Boroughs in time</th><th>Last borough clear</th><th>Driven</th><th>Blade up</th></tr></thead><tbody>`
+  const methods = [['best', { label: 'Cheapest in each borough', note: 'Each borough on whichever method clears it in time for the least.' }], ...Object.entries(ALGO)]
+  for (const [algo, a] of methods) {
+    const rows = cityRows(algo === 'best' ? null : algo)
+    const t = cityTotals(rows)
+    html += `<tr class="${algo === state.cityAlgo ? 'pick' : ''}"><td>${a.label}<span class="note">${a.note}</span></td>
+      <td>${t.plows}</td><td>${money(t.cost)}</td><td>${t.onTime} of ${rows.length}</td><td>${clock(t.last)}</td>
+      <td>${Math.round(t.driven).toLocaleString('en-US')} km</td><td>${pct(t.deadhead)}</td></tr>`
+  }
+  $('compare').innerHTML = html + '</tbody>'
+}
+
 /* ---------- map and replay ---------- */
 
-let map, base, outline
+let map, base, outline, cityLayer
 const plows = [] // per plow: { parts: [[latlng...]], cum: [[km...]], line, dot }
 
 function initMap() {
@@ -248,9 +342,60 @@ function metres(a, b) {
   return Math.hypot(dx, dy)
 }
 
+function clearMap() {
+  for (const layer of [base, outline, cityLayer]) if (layer) layer.remove()
+  base = outline = cityLayer = null
+  for (const p of plows) {
+    p.line.remove()
+    p.dot.remove()
+  }
+  plows.length = 0
+}
+
+/** Every borough, shaded by whether it clears in time, labelled with the plows it needs. */
+function drawCity(rows) {
+  clearMap()
+  cityLayer = L.featureGroup().addTo(map)
+  for (const r of rows) {
+    const ring = state.index.boroughs[r.slug].outline[0].map(([x, y]) => [y, x])
+    const shape = L.polygon(ring, {
+      color: '#0f1f3a',
+      weight: 1,
+      fillColor: r.meets ? '#9fb6d4' : '#c9b5ab',
+      fillOpacity: 0.55,
+    })
+      .bindTooltip(`${r.pick.k}`, { permanent: true, direction: 'center', className: 'count', interactive: false })
+      .on('mouseover', () => highlight(r.slug, true))
+      .on('mouseout', () => highlight(r.slug, false))
+      .on('click', () => openBorough(r.slug))
+    shape.slug = r.slug
+    shape.addTo(cityLayer)
+  }
+  map.invalidateSize()
+  map.fitBounds(cityLayer.getBounds(), { padding: [20, 20], animate: false })
+  $('map').setAttribute('aria-label', "Map of Montreal's 19 boroughs with the plows each needs")
+}
+
+function highlight(slug, on) {
+  if (cityLayer)
+    cityLayer.eachLayer((l) => {
+      if (l.slug === slug) l.setStyle(on ? { color: '#d52b1e', weight: 2.5 } : { color: '#0f1f3a', weight: 1 })
+    })
+  const row = $('city').querySelector(`[data-b="${slug}"]`)
+  if (row) row.classList.toggle('hover', on)
+}
+
+function openBorough(slug) {
+  $('borough').value = slug
+  state.manual = false
+  state.t = 1
+  loadArea()
+  scrollTo({ top: 0, behavior: 'smooth' })
+}
+
 function drawNetwork() {
-  if (base) base.remove()
-  if (outline) outline.remove()
+  clearMap()
+  $('map').setAttribute('aria-label', "Map of the borough's streets and each plow's route")
   const nodes = state.data.nodes
   const rest = []
   const urgent = []
@@ -403,8 +548,10 @@ function play() {
 
 function saveURL() {
   const d = defaultModel()
-  const q = new URLSearchParams({ b: state.data.borough, s: state.data.scenario, d: state.deadline })
-  if (state.manual) {
+  const city = state.mode === 'city'
+  const q = new URLSearchParams({ b: city ? 'all' : state.data.borough, s: city ? state.city.scenario : state.data.scenario, d: state.deadline })
+  if (city && state.cityAlgo !== 'best') q.set('a', state.cityAlgo)
+  if (!city && state.manual) {
     q.set('a', state.algo)
     q.set('k', state.k)
   }
@@ -417,17 +564,41 @@ function saveURL() {
 async function loadArea() {
   const b = $('borough').value
   const s = $('scenario').value
-  $('headline').textContent = 'Loading the street network…'
+  const city = b === 'all'
+  $('headline').textContent = city ? 'Loading the 19 boroughs…' : 'Loading the street network…'
   try {
-    state.data = await getData(`data/${b}_${s}.json.gz`)
+    if (city) state.city = await getData(`data/city_${s}.json`)
+    else state.data = await getData(`data/${b}_${s}.json.gz`)
   } catch (e) {
     $('headline').textContent = 'The data could not be loaded'
     $('verdict').textContent = e.message
     return
   }
-  drawNetwork()
-  render()
+  setMode(city ? 'city' : 'borough')
+  if (city) renderCity()
+  else {
+    drawNetwork()
+    render()
+  }
 }
+
+/** Show the controls of the whole-city view or of one borough's view. */
+function setMode(mode) {
+  if (state.playing) play()
+  state.mode = mode
+  document.body.dataset.mode = mode
+  const select = $('algorithm')
+  const wanted = mode === 'city' ? 'best' : null
+  const has = select.querySelector('option[value="best"]')
+  if (wanted && !has) {
+    const o = document.createElement('option')
+    o.value = 'best'
+    o.textContent = 'Cheapest in each borough'
+    select.prepend(o)
+  } else if (!wanted && has) has.remove()
+}
+
+const refresh = () => (state.mode === 'city' ? renderCity() : render())
 
 /* ---------- wiring ---------- */
 
@@ -447,6 +618,7 @@ async function main() {
   state.index = await getData('data/index.json')
   state.model = defaultModel()
   const boroughs = Object.entries(state.index.boroughs).sort((a, b) => a[1].name.localeCompare(b[1].name, 'fr'))
+  option($('borough'), 'all', 'All of Montreal, 19 boroughs')
   for (const [k, v] of boroughs) option($('borough'), k, v.name)
   for (const [k, v] of Object.entries(state.index.scenarios)) option($('scenario'), k, v)
   for (const [k, v] of Object.entries(ALGO)) option($('algorithm'), k, v.label)
@@ -459,10 +631,11 @@ async function main() {
   }
 
   const q = new URLSearchParams(location.search)
-  $('borough').value = state.index.boroughs[q.get('b')] ? q.get('b') : 'outremont'
+  $('borough').value = state.index.boroughs[q.get('b')] ? q.get('b') : 'all'
   $('scenario').value = state.index.scenarios[q.get('s')] ? q.get('s') : 'p1'
   if (DEADLINES.includes(Number(q.get('d')))) state.deadline = Number(q.get('d'))
-  if (ALGO[q.get('a')] && state.index.fleet.includes(Number(q.get('k')))) {
+  if ($('borough').value === 'all' && ALGO[q.get('a')]) state.cityAlgo = q.get('a')
+  else if (ALGO[q.get('a')] && state.index.fleet.includes(Number(q.get('k')))) {
     state.algo = q.get('a')
     state.k = Number(q.get('k'))
     state.manual = true
@@ -484,7 +657,20 @@ async function main() {
     if (!b) return
     state.deadline = Number(b.dataset.h)
     reset()
-    render()
+    refresh()
+  })
+  const city = $('city')
+  city.addEventListener('click', (e) => {
+    const b = e.target.closest('button.row')
+    if (b) openBorough(b.dataset.b)
+  })
+  city.addEventListener('mouseover', (e) => {
+    const b = e.target.closest('button.row')
+    if (b) highlight(b.dataset.b, true)
+  })
+  city.addEventListener('mouseout', (e) => {
+    const b = e.target.closest('button.row')
+    if (b) highlight(b.dataset.b, false)
   })
   $('fleet').addEventListener('click', (e) => {
     const b = e.target.closest('button.row')
@@ -495,6 +681,11 @@ async function main() {
     render()
   })
   $('algorithm').addEventListener('change', () => {
+    if (state.mode === 'city') {
+      state.cityAlgo = $('algorithm').value
+      renderCity()
+      return
+    }
     state.algo = $('algorithm').value
     state.manual = true
     state.t = 1
@@ -504,13 +695,13 @@ async function main() {
     $(id).addEventListener('change', () => {
       state.model = { day: number('c-day', state.model.day, 0), km: number('c-km', state.model.km, 0), speed: number('c-speed', state.model.speed, 1) }
       reset()
-      render()
+      refresh()
     })
   }
   $('c-reset').addEventListener('click', () => {
     state.model = defaultModel()
     reset()
-    render()
+    refresh()
   })
   if (q.has('cd') || q.has('ck') || q.has('cv')) $('costs').open = true
   $('play').addEventListener('click', play)
@@ -519,6 +710,10 @@ async function main() {
     drawAt(Number($('time').value) / 1000)
   })
   addEventListener('resize', () => {
+    if (state.mode === 'city' && cityLayer) {
+      renderCity()
+      return
+    }
     if (!state.data || !outline) return
     renderFleet()
     map.invalidateSize()
