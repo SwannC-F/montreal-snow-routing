@@ -1,12 +1,12 @@
 # Montreal snow routing
 
-How many snowplows does a Montreal borough need after a snowfall, and which routes should they drive? This study compares four routing methods on the real street network of four boroughs and finds, for a given deadline, the cheapest fleet that clears every street.
+How many snowplows does a Montreal borough need after a snowfall, and which routes should they drive? This study compares four routing methods on the real street network of all 19 boroughs and finds, for a given deadline, the cheapest fleet that clears every street.
 
 Academic project at EPITA (operations research, spring 2026), in a team of five with Clémentine Frenois, Zehra Betül Dinc, Victor Allagnat and Laulita Sibelle Kenmogne Fogang. I reworked it afterwards to answer it the way a client would ask it: what to decide, what it costs, and how sure we are.
 
-**[Open the interactive study](https://montreal-snow-routing.onrender.com)**: pick a borough, a priority rule and a deadline, and see the recommended fleet and every plow's route.
+**[Open the interactive study](https://montreal-snow-routing.onrender.com)**: pick a borough, a priority rule and a deadline, see the recommended fleet, replay the night plow by plow, and change the cost model to see the recommendation move.
 
-![The study for Verdun: the recommended fleet, each plow's route on the street map, and its cost, time and empty driving](docs/screenshot.png)
+![The study for Anjou: the cheapest fleet that clears every street within 8 hours, and each of its five plows' routes on the street map](docs/screenshot.png)
 
 ## The question
 
@@ -14,25 +14,32 @@ A borough has a fixed set of streets to clear and a deadline: by morning, say, e
 
 ## What the numbers say
 
-All figures are for the major-roads-first rule; the page shows the other two.
+All figures are for the major-roads-first rule and the course's cost model; the page shows the other two rules and lets you change the costs.
 
 | Borough | Streets | 3 plows, best routes | 3 plows, greedy routes | Cheapest fleet to clear everything in 8 h |
 |---|---|---|---|---|
-| Outremont | 105 km | $1,653, 4.4 h | $1,716, 6.2 h | 2 plows, $1,147 (6.2 h) |
-| Verdun | 130 km | $1,704, 5.9 h | $1,791, 8.1 h | 3 plows, $1,704 (5.9 h) |
-| Rivière-des-Prairies–Pointe-aux-Trembles | 264 km | $1,854, 10.5 h | $2,023, 15.7 h | 5 plows, $2,869 (6.9 h) |
-| Anjou | 307 km | $1,947, 14.0 h | $2,124, 17.4 h | 6 plows, $3,460 (7.7 h) |
+| Outremont | 67 km | $1,599, 3.0 h | $1,647, 4.1 h | 1 plow, $592 (7.6 h) |
+| Le Plateau-Mont-Royal | 163 km | $1,743, 7.0 h | $1,827, 10.2 h | 3 plows, $1,743 (7.0 h) |
+| Verdun | 162 km | $1,746, 7.1 h | $1,827, 9.0 h | 3 plows, $1,746 (7.1 h) |
+| Anjou | 231 km | $1,848, 10.7 h | $1,997, 14.6 h | 5 plows, $2,857 (7.5 h) |
+| Ville-Marie | 267 km | $1,940, 13.2 h | $2,163, 20.0 h | 6 plows, $3,459 (7.3 h) |
+| Ahuntsic-Cartierville | 482 km | $2,186, 19.4 h | $4,019, 29.6 h | 10 plows, $5,735 (6.7 h) |
+| Saint-Laurent | 588 km | $2,887, 32.0 h | $4,329, 39.9 h | none of up to 12 plows |
+| Rivière-des-Prairies–Pointe-aux-Trembles | 716 km | $3,449, 28.8 h | $4,295, 38.8 h | none of up to 12 plows |
 
-1. **Fleet size is the cost lever; routing is the time lever.** Each extra plow adds about $500 a day, whatever the routes. At a given fleet size, the best routes cost only about 4 to 8 % less than greedy ones, but they finish 20 to 33 % sooner, which is what lets a smaller fleet meet the deadline.
-2. **Good routes waste far less road.** With the Chinese postman tours, plows drive 9 to 23 % of their distance without plowing (getting to the next street). Greedy plows drive 38 to 46 % empty.
-3. **Some plows are almost free.** In Anjou, one plow needs 35 hours, so it pays a second day; two plows finish in 18 hours for $1,432 against $1,429. Doubling the fleet costs $3 and halves the wait. The cost model's day boundary matters more than the hourly rates.
-4. **More plows can stop helping.** With greedy routing in Verdun, going from 3 to 4 plows makes the clear-up slower (8.1 h to 8.8 h): plows crowd the same streets. The tour-based method keeps improving, or at worst holds, up to 8 plows.
+The page has the other eleven boroughs.
 
-**Recommendation.** Route with the Chinese postman tours and size the fleet to the deadline: two plows for Outremont, three for Verdun, five or six for the two large boroughs if every street must be clear within 8 hours. Where the deadline allows two days, never send a single plow to a large borough.
+1. **Fleet size is the cost lever; routing is the time lever.** Each extra plow adds about $500 a day, whatever the routes. At a given fleet size, the Chinese postman routes cost a median 8 % less than greedy ones, but finish a median 35 % sooner (13 to 61 % across boroughs and fleet sizes), which is what lets a smaller fleet meet the deadline.
+2. **Good routes waste far less road.** With the Chinese postman tours, plows drive a median 19 % of their distance without plowing (getting to the next street); greedy plows drive a median 50 % empty.
+3. **A second plow is almost free in most boroughs.** Wherever one plow needs more than a day, it pays a second day anyway: in Anjou one plow takes 28 hours for $1,339, two take 15.5 hours for $1,348. In twelve of the nineteen boroughs, the second plow costs under $12 and halves the wait. The cost model's day boundary matters more than its hourly rates.
+4. **Two boroughs are too big for one depot.** Saint-Laurent and Rivière-des-Prairies–Pointe-aux-Trembles are not cleared within 8 hours by any fleet of up to 12 plows: twelve plows on the best routes still take 11.9 and 9.8 hours. They need splitting into sectors with depots of their own, which this study does not model.
+5. **More plows can stop helping.** With greedy routing, adding a plow makes the clear-up slower somewhere in 18 of the 19 boroughs: plows crowd the same streets. The tour-based method also stalls in seven boroughs, from eight plows up.
+
+**Recommendation.** Route with the Chinese postman tours and size the fleet to the deadline, from one plow in Outremont to ten in Ahuntsic-Cartierville for an 8-hour target. Where the deadline allows more than a day, never send a single plow to a large borough: the second one costs almost nothing. Split Saint-Laurent and Rivière-des-Prairies–Pointe-aux-Trembles into sectors before sizing their fleets.
 
 ## Method
 
-- **Street network.** The OpenStreetMap drive network of Montreal (19,573 intersections, 48,860 street segments), cut to a rectangle around each borough. Stubs that the rectangle cuts off from the rest of the borough are left out for every method; the page says how many kilometres.
+- **Street network.** The OpenStreetMap drive network of Montreal (19,573 intersections, 48,860 street segments), cut along the legal boundary of each of the 19 boroughs (Montreal open data): a street belongs to a borough when both its ends do. A part of a borough that reaches the rest only through streets outside it, such as Île-des-Sœurs in Verdun, is joined to it by the shortest such path (1.5 km of bridge for Verdun), which the plows drive too; stubs shorter than 500 m that a boundary cuts off are left out for every method. The page says how many kilometres either way.
 - **Priorities.** Each street gets a rank from its road class (motorways and arterials first, residential streets last). Three rules change what comes first:
   - *Emergency services first* also ranks first every street within 150 m of a fire station or a neighbourhood police post (Montreal open data, 95 sites).
   - *Major roads first* uses the road class alone.
@@ -49,22 +56,25 @@ All figures are for the major-roads-first rule; the page shows the other two.
 
 - The district method dropped every street that crosses from one district to the next: with three plows, 8 % of Outremont was never plowed, which made it look cheaper than it was. Each street now belongs to the district it starts in, and every method is checked to clear 100 % of the streets.
 - The emergency and transit rules read a data file that was missing from the repository, so they behaved like the road-class rule. The fire stations, police posts and metro stations now come from Montreal's and the STM's open data, with a script to refresh them.
-- The code is a Python package with tests, and the results are precomputed for a static web page.
+- The boroughs were rectangles around four of them; they are now the 19 legal boundaries, which changes every figure (Outremont's rectangle took in 38 km of its neighbours' streets).
+- The code is a Python package with tests. Every run is precomputed for a static web page, which recomputes costs in the browser from each plow's replayed kilometres and replays the routes over time.
 
 ## Limits
 
 - The costs are the course's, not the city's: real contracts, snow depth, crew shifts and loading trucks are not modelled. The comparison between routing methods holds; the recommended fleet would move with real costs.
 - Plows drive at a constant 10 km/h and both directions of a two-way street count as separate passes.
 - The Chinese postman tour ignores one-way restrictions when it is built; the replay measures distance on the real network.
-- The boroughs are approximated by rectangles, not their legal boundaries.
+- Each borough is cleared from its own depots as a whole; splitting the largest ones into sectors is not modelled.
+- The OpenStreetMap network stores each street segment as a straight line between intersections, so curves are drawn as chords on the map; the lengths are the real ones.
 
 ## Run it
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/snowroute --borough verdun --scenario p2 --plows 1-4    # compare the methods
-.venv/bin/python -m snowroute.export                               # rebuild site/data
-.venv/bin/python -m pytest                                         # 20 tests, a few seconds
+.venv/bin/python scripts/build_network.py                          # rebuild the compact network and the borough outlines
+.venv/bin/python -m snowroute.export                               # rebuild site/data, about 15 minutes
+.venv/bin/python -m pytest                                         # 24 tests, a few seconds
 python -m http.server --directory site                             # the page, on localhost:8000
 python scripts/fetch_service_points.py                             # refresh fire, police and metro locations
 ```
@@ -73,18 +83,19 @@ python scripts/fetch_service_points.py                             # refresh fir
 
 ```
 snowroute/
-  graph.py            street network, priorities, borough cut-outs
+  graph.py            street network, priorities, borough cut-outs along the legal boundaries
   algorithms/         chinese_postman, kmeans_euler, greedy_uniform, greedy_distributed
   garages.py          plow garages and the paths to and from them
   cost.py             the cost model
   simulate.py         replays the routes and measures cost, time, empty driving, coverage
-  export.py           precomputes every run for the page
+  export.py           precomputes every run for the page (gzipped JSON)
   cli.py              command-line comparison
-data/                 Montreal street network (GraphML) and service locations
-site/                 the static page and its precomputed data
+data/                 Montreal street network (GraphML source and compact copy), borough outlines, service locations
+scripts/              rebuild the compact network and the service locations from open data
+site/                 the static page and its precomputed data (design rules in DESIGN.md)
 tests/                cost model and coverage tests
 ```
 
 ## Credits
 
-Original project: Clémentine Frenois, Zehra Betül Dinc, Victor Allagnat, Laulita Sibelle Kenmogne Fogang and Swann Charlery-Fontes, EPITA, 2026. Street data © OpenStreetMap contributors. Fire stations and police posts: Ville de Montréal open data. Metro stations: STM.
+Original project: Clémentine Frenois, Zehra Betül Dinc, Victor Allagnat, Laulita Sibelle Kenmogne Fogang and Swann Charlery-Fontes, EPITA, 2026. Street data © OpenStreetMap contributors. Borough boundaries, fire stations and police posts: Ville de Montréal open data (CC BY 4.0). Metro stations: STM.

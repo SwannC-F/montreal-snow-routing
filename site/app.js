@@ -3,119 +3,243 @@
 const ALGO = {
   chinese_postman: {
     label: 'Chinese postman',
-    color: '#15233b',
-    note: 'One closed tour drives every street at least once, adding the shortest possible repeats; it is then cut into equal stretches, one per plow.',
+    inText: 'Chinese postman',
+    note: 'One closed tour drives every street at least once with the shortest possible repeats, then is cut into equal stretches, one per plow.',
   },
   kmeans_euler: {
     label: 'Districts (k-means)',
-    color: '#2563eb',
+    inText: 'district (k-means)',
     note: 'The borough is split into one geographic district per plow, and each district is toured on its own.',
   },
   greedy_uniform: {
     label: 'Greedy',
-    color: '#0f766e',
+    inText: 'greedy',
     note: 'At every corner, each plow takes the most urgent unplowed street within reach.',
   },
   greedy_distributed: {
     label: 'Greedy by tier',
-    color: '#9333ea',
-    note: 'Plows are split between priority tiers (a fifth on the most urgent streets, two fifths on the next) and go greedy within their tier.',
+    inText: 'greedy-by-tier',
+    note: 'Plows are split between priority tiers and go greedy within their tier.',
   },
 }
-const PLOW_COLORS = ['#2563eb', '#c2410c', '#0f766e', '#9333ea', '#b45309', '#be123c', '#0891b2', '#4d7c0f']
-const GAP_M = 400 // a route jumps outside the borough rectangle: do not draw a line across
+const PRIORITY = {
+  p1: 'streets near fire stations and police posts first',
+  p2: 'major roads first',
+  p3: 'streets near metro stations first',
+}
+const DEADLINES = [4, 6, 8, 12, 24]
+const PLOW_COLORS = ['#d52b1e', '#0f1f3a', '#2f6db5', '#e08a00', '#2a9d8f', '#8e44ad', '#c2185b', '#5d6d7e', '#7a5c00', '#00838f', '#9e9d24', '#6d4c41']
+const GAP_M = 400 // a route jumps between two parts of the borough: do not draw a line across
+const REPLAY_SECONDS = 14
 
 const $ = (id) => document.getElementById(id)
 const money = (x) => '$' + Math.round(x).toLocaleString('en-US')
-const hours = (x) => (x < 10 ? x.toFixed(1) : Math.round(x)) + ' h'
+const clock = (h) => {
+  const m = Math.round(h * 60)
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`
+}
+const span = (h) => (h < 1 ? `${Math.round(h * 60)} minutes` : clock(h))
 const pct = (x) => x.toFixed(0) + ' %'
 
-const state = { index: null, data: null, cache: new Map(), map: null, layers: [] }
+const state = {
+  index: null,
+  data: null,
+  cache: new Map(),
+  deadline: 8,
+  algo: null,
+  k: null,
+  manual: false, // the visitor picked a fleet or a method: keep it until the question changes
+  model: null,
+  t: 1, // replay position, as a share of the selected fleet's night
+  playing: false,
+}
 
-async function getJSON(path) {
-  if (!state.cache.has(path)) state.cache.set(path, fetch(path).then((r) => r.json()))
+/* ---------- data ---------- */
+
+async function getData(path) {
+  if (!state.cache.has(path)) {
+    state.cache.set(
+      path,
+      fetch(path).then(async (r) => {
+        if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`)
+        const bytes = new Uint8Array(await r.arrayBuffer())
+        // Some hosts decompress .gz on the way; others serve the raw gzip bytes.
+        if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+          const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+          return JSON.parse(await new Response(stream).text())
+        }
+        return JSON.parse(new TextDecoder().decode(bytes))
+      }),
+    )
+  }
   return state.cache.get(path)
 }
 
-function option(select, value, text) {
-  const o = document.createElement('option')
-  o.value = value
-  o.textContent = text
-  select.append(o)
+/* ---------- the cost model, recomputed from each plow's kilometres ---------- */
+
+function defaultModel() {
+  const c = state.index.cost_model
+  return { day: c.daily_fixed, km: c.cost_per_km, speed: c.speed_kmh }
 }
 
-function feasible(run) {
-  return run.coverage_pct >= 99.9
+function timeCost(hours, m) {
+  const { hourly_first_8h: h1, hourly_after_8h: h2 } = state.index.cost_model
+  const days = Math.floor(hours / 24)
+  const rest = hours % 24
+  let c = days * (m.day + 8 * h1 + 16 * h2)
+  if (rest > 0 && rest <= 8) c += m.day + rest * h1
+  else if (rest > 8) c += m.day + 8 * h1 + (rest - 8) * h2
+  return c
 }
 
-/** The cheapest run, over every method and fleet size, that clears every street by the deadline. */
-function answer(data, deadline) {
+/** What a run costs and how long it takes under the current cost model. */
+function measure(run) {
+  const m = state.model
+  const scale = state.index.cost_model.speed_kmh / m.speed // every duration is distance over speed
+  let cost = 0
+  let longest = 0
+  for (const km of run.plow_km) {
+    const h = km / m.speed
+    cost += km * m.km + timeCost(h, m)
+    longest = Math.max(longest, h)
+  }
+  return {
+    cost,
+    hours: longest,
+    p1: run.clearance_p1_hours * scale,
+    km: run.fleet_total_distance_km,
+    deadhead: run.deadhead_ratio_pct,
+    coverage: run.coverage_pct,
+  }
+}
+
+const feasible = (run) => run.coverage_pct >= 99.9
+
+/** The cheapest method and fleet that clear every street by the deadline, else the fastest. */
+function answer() {
   let best = null
   let fastest = null
-  for (const [algo, byK] of Object.entries(data.runs)) {
+  for (const [algo, byK] of Object.entries(state.data.runs)) {
     for (const [k, run] of Object.entries(byK)) {
       if (!feasible(run)) continue
-      const item = { algo, k: Number(k), run }
-      if (!fastest || run.fleet_makespan_hours < fastest.run.fleet_makespan_hours) fastest = item
-      if (run.fleet_makespan_hours <= deadline && (!best || run.fleet_total_cost < best.run.fleet_total_cost)) best = item
+      const item = { algo, k: Number(k), m: measure(run) }
+      if (!fastest || item.m.hours < fastest.m.hours) fastest = item
+      if (item.m.hours <= state.deadline && (!best || item.m.cost < best.m.cost)) best = item
     }
   }
   return { best, fastest }
 }
 
-function renderVerdict() {
-  const deadline = Number($('deadline').value)
-  const { best, fastest } = answer(state.data, deadline)
-  const name = state.data.name
-  if (best) {
-    const runnerUp = Object.entries(state.data.runs)
-      .filter(([a]) => a !== best.algo)
-      .map(([a, byK]) => ({ a, r: byK[String(best.k)] }))
-      .sort((x, y) => x.r.fleet_total_cost - y.r.fleet_total_cost)[0]
-    $('verdict').innerHTML =
-      `To clear every street of ${name} within ${deadline} hours, the cheapest plan is ` +
-      `<b>${best.k} plow${best.k > 1 ? 's' : ''} on ${ALGO[best.algo].label} routes</b>: ` +
-      `${money(best.run.fleet_total_cost)}, done in ${hours(best.run.fleet_makespan_hours)}. ` +
-      (runnerUp ? `The same fleet on ${ALGO[runnerUp.a].label} routes would cost ${money(runnerUp.r.fleet_total_cost)} and take ${hours(runnerUp.r.fleet_makespan_hours)}.` : '')
-    setSelection(best.algo, best.k)
-  } else {
-    $('verdict').innerHTML =
-      `No fleet of up to 8 plows clears ${name} within ${deadline} hours. ` +
-      `The fastest is <b>${fastest.k} plows on ${ALGO[fastest.algo].label} routes</b>, done in ${hours(fastest.run.fleet_makespan_hours)} for ${money(fastest.run.fleet_total_cost)}.`
-    setSelection(fastest.algo, fastest.k)
+/* ---------- rendering ---------- */
+
+function render() {
+  const { best, fastest } = answer()
+  if (!state.manual) {
+    const pick = best || fastest
+    state.algo = pick.algo
+    state.k = pick.k
   }
-}
+  const run = state.data.runs[state.algo][String(state.k)]
+  const m = measure(run)
+  const name = state.data.name
+  const fleets = state.index.fleet.length
 
-function setSelection(algo, k) {
-  $('algorithm').value = algo
-  $('plows').value = k
-  renderRun()
-}
+  $('headline').textContent = `${state.k} plow${state.k > 1 ? 's' : ''}, ${clock(m.hours)}, ${money(m.cost)}`
+  const isBest = best && best.algo === state.algo && best.k === state.k
+  let text
+  if (isBest) {
+    text = `The cheapest fleet that clears every street of ${name} within ${state.deadline} hours, ${PRIORITY[state.data.scenario]}, on ${ALGO[state.algo].inText} routes.`
+    const next = state.data.runs[state.algo][String(state.k + 1)]
+    if (next && feasible(next)) {
+      const n = measure(next)
+      text += ` One more plow would finish ${span(m.hours - n.hours)} sooner for ${money(n.cost - m.cost)} more.`
+    }
+  } else if (best) {
+    text = `Your pick. The cheapest fleet that meets the ${state.deadline}-hour target is ${best.k} plow${best.k > 1 ? 's' : ''} on ${ALGO[best.algo].inText} routes, for ${money(best.m.cost)}.`
+  } else {
+    text = `No fleet of up to ${fleets} plows clears ${name} within ${state.deadline} hours. The fastest is ${fastest.k} plows on ${ALGO[fastest.algo].inText} routes, done in ${clock(fastest.m.hours)}.`
+  }
+  $('verdict').textContent = text
 
-function renderRun() {
-  const algo = $('algorithm').value
-  const k = Number($('plows').value)
-  $('plows-out').textContent = k
-  const run = state.data.runs[algo][String(k)]
-  const p1Label = { p1: 'Emergency streets clear', p2: 'Major roads clear', p3: 'Transit streets clear' }[state.data.scenario]
-  const rows = [
-    ['Cost', money(run.fleet_total_cost)],
-    ['All streets clear', hours(run.fleet_makespan_hours)],
-    [p1Label, run.clearance_p1_hours > 0 ? hours(run.clearance_p1_hours) : 'none in area'],
-    ['Distance driven', Math.round(run.fleet_total_distance_km) + ' km'],
-    ['Driven without plowing', pct(run.deadhead_ratio_pct)],
-    ['Streets covered', pct(run.coverage_pct)],
-  ]
-  $('figures').innerHTML = rows.map(([t, v]) => `<dt>${t}</dt><dd>${v}</dd>`).join('')
-  $('method-note').textContent = ALGO[algo].note
+  for (const b of $('deadline-pills').querySelectorAll('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.h) === state.deadline))
+  $('algorithm').value = state.algo
+  renderFleet()
+  renderCompare()
+  renderCostSummary()
   drawRoutes(run)
-  drawChart()
+  saveURL()
 }
+
+function renderFleet() {
+  const rows = state.index.fleet.map((k) => {
+    const run = state.data.runs[state.algo][String(k)]
+    return { k, run, m: measure(run) }
+  })
+  const max = Math.max(state.deadline, ...rows.map((r) => r.m.hours)) * 1.04
+  const html = rows
+    .map(({ k, run, m }) => {
+      const cls = [k === state.k ? 'pick' : '', m.hours > state.deadline || !feasible(run) ? 'late' : ''].join(' ')
+      return `<button type="button" class="row ${cls}" data-k="${k}" aria-pressed="${k === state.k}">
+        <span>${k}</span><span class="track"><span class="fill" style="width:${((m.hours / max) * 100).toFixed(1)}%"></span></span>
+        <span class="t">${clock(m.hours)}</span><span class="c">${money(m.cost)}</span></button>`
+    })
+    .join('')
+  $('fleet').innerHTML =
+    `<div class="cap"><span>Plows</span><span>Time to clear every street</span><span></span><span>Cost</span></div>` +
+    html +
+    `<i class="deadline" aria-hidden="true"></i>`
+  const track = $('fleet').querySelector('.track')
+  const left = track.offsetLeft + (state.deadline / max) * track.offsetWidth
+  $('fleet').querySelector('.deadline').style.left = left + 'px'
+}
+
+function renderCompare() {
+  $('compare-sub').textContent =
+    `${state.k} plow${state.k > 1 ? 's' : ''} in ${state.data.name}, ${PRIORITY[state.data.scenario]}. ` +
+    `Same ${Math.round(state.data.network_km)} km of streets, same fleet: only the routes change.` +
+    (state.data.joined_km > 0.05
+      ? ` ${state.data.joined_km.toFixed(1)} km of streets just outside the boundary are included to join parts of the borough that touch only through them.`
+      : '') +
+    (state.data.dropped_km > 0.05 ? ` ${state.data.dropped_km.toFixed(1)} km of stubs cut off by the boundary are left out.` : '')
+  const label = { p1: 'Priority streets clear', p2: 'Major roads clear', p3: 'Priority streets clear' }[state.data.scenario]
+  let html = `<thead><tr><th>Method</th><th>Cost</th><th>Every street clear</th><th>${label}</th><th>Driven</th><th>Blade up</th></tr></thead><tbody>`
+  for (const [algo, a] of Object.entries(ALGO)) {
+    const run = state.data.runs[algo][String(state.k)]
+    const m = measure(run)
+    html += `<tr class="${algo === state.algo ? 'pick' : ''}"><td>${a.label}<span class="note">${a.note}</span></td>
+      <td>${feasible(run) ? money(m.cost) : '–'}</td>
+      <td>${feasible(run) ? clock(m.hours) : `${pct(m.coverage)} of streets`}</td>
+      <td>${m.p1 > 0 ? clock(m.p1) : 'none here'}</td>
+      <td>${Math.round(m.km)} km</td><td>${pct(m.deadhead)}</td></tr>`
+  }
+  $('compare').innerHTML = html + '</tbody>'
+}
+
+function renderCostSummary() {
+  const m = state.model
+  const d = defaultModel()
+  const changed = m.day !== d.day || m.km !== d.km || m.speed !== d.speed
+  const el = $('cost-summary')
+  el.textContent = `${money(m.day)} a plow-day, $${m.km.toFixed(2)} a km, ${m.speed} km/h${changed ? ', changed' : ''}`
+  el.className = changed ? 'changed' : ''
+  $('c-day').value = m.day
+  $('c-km').value = m.km
+  $('c-speed').value = m.speed
+}
+
+/* ---------- map and replay ---------- */
+
+let map, base, outline
+const plows = [] // per plow: { parts: [[latlng...]], cum: [[km...]], line, dot }
 
 function initMap() {
-  state.map = L.map('map', { zoomControl: true, scrollWheelZoom: false, preferCanvas: true })
-  // No tile layer: the street network itself draws the borough, and nothing depends on a tile service.
-  state.map.attributionControl.addAttribution('Streets &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors')
+  map = L.map('map', { zoomControl: false, scrollWheelZoom: false, preferCanvas: true, zoomSnap: 0.25, minZoom: 10, maxZoom: 18, attributionControl: true })
+  L.control.zoom({ position: 'topright' }).addTo(map)
+  map.setView([45.55, -73.65], 11) // a view first: Leaflet's canvas cannot draw on a map without one
+  // No tile layer: the street network draws the borough, and nothing depends on a tile service.
+  map.attributionControl.addAttribution(
+    'Streets &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · boundaries: Ville de Montréal (CC BY 4.0)',
+  )
 }
 
 function metres(a, b) {
@@ -125,118 +249,285 @@ function metres(a, b) {
 }
 
 function drawNetwork() {
-  for (const l of state.layers) l.remove()
-  state.layers = []
+  if (base) base.remove()
+  if (outline) outline.remove()
   const nodes = state.data.nodes
-  const base = []
+  const rest = []
   const urgent = []
   for (const [u, v, p] of state.data.segments) {
     const seg = [[nodes[u][1], nodes[u][0]], [nodes[v][1], nodes[v][0]]]
-    ;(p === 1 ? urgent : base).push(seg)
+    ;(p === 1 ? urgent : rest).push(seg)
   }
-  const net = L.layerGroup([
-    L.polyline(base, { color: '#9aa6b5', weight: 1, opacity: 0.7, interactive: false }),
-    L.polyline(urgent, { color: '#15233b', weight: 3, opacity: 0.85, interactive: false }),
-  ]).addTo(state.map)
-  state.layers.push(net)
-  const lat = nodes.map((n) => n[1])
-  const lon = nodes.map((n) => n[0])
-  state.map.fitBounds([[Math.min(...lat), Math.min(...lon)], [Math.max(...lat), Math.max(...lon)]], { padding: [10, 10] })
+  base = L.layerGroup(
+    [
+      [rest, { color: '#b9c6d6', weight: 1.4 }],
+      [urgent, { color: '#7d93b2', weight: 3 }],
+    ]
+      .filter(([lines]) => lines.length)
+      .map(([lines, style]) => L.polyline(lines, { ...style, interactive: false })),
+  ).addTo(map)
+  const ring = state.index.boroughs[state.data.borough].outline
+  outline = L.polygon(ring.map((r) => r.map(([x, y]) => [y, x])), {
+    color: '#0f1f3a',
+    weight: 1,
+    dashArray: '4 5',
+    fill: false,
+    interactive: false,
+  }).addTo(map)
+  map.invalidateSize()
+  map.fitBounds(outline.getBounds(), { padding: [24, 24], animate: false })
 }
 
 function drawRoutes(run) {
-  if (state.routes) state.routes.remove()
+  for (const p of plows) {
+    p.line.remove()
+    p.dot.remove()
+  }
+  plows.length = 0
   const nodes = state.data.nodes
-  const lines = run.paths.map((path, i) => {
+  run.paths.forEach((path, i) => {
     const parts = []
-    let current = []
+    const cum = []
+    let part = []
+    let c = []
+    let km = 0
     for (let j = 0; j < path.length; j++) {
       const pt = nodes[path[j]]
-      if (current.length && metres(nodes[path[j - 1]], pt) > GAP_M) {
-        parts.push(current)
-        current = []
+      if (j > 0) {
+        const d = metres(nodes[path[j - 1]], pt)
+        km += d / 1000
+        if (d > GAP_M && part.length) {
+          parts.push(part)
+          cum.push(c)
+          part = []
+          c = []
+        }
       }
-      current.push([pt[1], pt[0]])
+      part.push([pt[1], pt[0]])
+      c.push(km)
     }
-    if (current.length > 1) parts.push(current)
-    return L.polyline(parts, { color: PLOW_COLORS[i % PLOW_COLORS.length], weight: 2.5, opacity: 0.8, interactive: false })
+    if (part.length) {
+      parts.push(part)
+      cum.push(c)
+    }
+    const color = PLOW_COLORS[i % PLOW_COLORS.length]
+    // Leaflet's canvas cannot draw an empty line: every line starts as the depot, twice.
+    const start = parts.length ? parts[0][0] : [nodes[0][1], nodes[0][0]]
+    plows.push({
+      parts,
+      cum,
+      start,
+      line: L.polyline([start, start], { color, weight: 3, opacity: 0.92, interactive: false }).addTo(map),
+      dot: L.circleMarker(start, { radius: 6, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1, interactive: false }).addTo(map),
+    })
   })
-  state.routes = L.layerGroup(lines).addTo(state.map)
-  const urgent = { p1: 'streets near fire stations and police posts', p2: 'major roads', p3: 'streets near metro stations' }[state.data.scenario]
-  $('map-note').textContent =
-    `Thick dark lines: ${urgent}, cleared first. One colour per plow. ` +
-    `${state.data.network_km.toFixed(0)} km of streets` +
-    (state.data.dropped_km > 0.05 ? ` (${state.data.dropped_km.toFixed(1)} km of stubs cut off by the borough rectangle left out).` : '.')
+  const m = measure(run)
+  $('end').textContent = clock(m.hours)
+  $('key').innerHTML =
+    plows
+      .slice(0, 6)
+      .map((p, i) => `<span><i style="background:${PLOW_COLORS[i]}"></i>Plow ${i + 1}, ${Math.round(run.plow_km[i])} km</span>`)
+      .join('') +
+    (plows.length > 6 ? `<span>and ${plows.length - 6} more</span>` : '') +
+    `<span><i style="background:#b9c6d6"></i>Still under snow</span>`
+  drawAt(state.t)
 }
 
-function drawChart() {
-  const W = 1100, H = 420, M = { l: 70, r: 24, t: 20, b: 46 }
-  const runs = []
-  for (const [algo, byK] of Object.entries(state.data.runs))
-    for (const [k, r] of Object.entries(byK)) if (feasible(r)) runs.push({ algo, k: Number(k), r })
-  const xMax = Math.max(...runs.map((d) => d.r.fleet_makespan_hours)) * 1.05
-  const yMin = 0
-  const yMax = Math.max(...runs.map((d) => d.r.fleet_total_cost)) * 1.08
-  const x = (v) => M.l + (v / xMax) * (W - M.l - M.r)
-  const y = (v) => H - M.b - ((v - yMin) / (yMax - yMin)) * (H - M.t - M.b)
-  const deadline = Number($('deadline').value)
-  const selAlgo = $('algorithm').value
-  const selK = Number($('plows').value)
-  const nice = (max, n) => {
-    const step = Math.pow(10, Math.floor(Math.log10(max / n)))
-    const m = [1, 2, 5, 10].find((s) => max / (s * step) <= n) * step
-    return Array.from({ length: Math.floor(max / m) + 1 }, (_, i) => i * m)
-  }
-  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cost against time to clear every street, by routing method and fleet size">`
-  if (deadline < xMax) svg += `<rect x="${x(deadline)}" y="${M.t}" width="${x(xMax) - x(deadline)}" height="${H - M.t - M.b}" fill="var(--past)"/>`
-  for (const t of nice(xMax, 8)) svg += `<line x1="${x(t)}" x2="${x(t)}" y1="${M.t}" y2="${H - M.b}" stroke="#e5e9ee"/><text class="chart-axis" x="${x(t)}" y="${H - M.b + 18}" text-anchor="middle">${t} h</text>`
-  for (const c of nice(yMax, 6)) svg += `<line x1="${M.l}" x2="${W - M.r}" y1="${y(c)}" y2="${y(c)}" stroke="#e5e9ee"/><text class="chart-axis" x="${M.l - 10}" y="${y(c) + 4}" text-anchor="end">${money(c)}</text>`
-  svg += `<text class="chart-axis" x="${(M.l + W - M.r) / 2}" y="${H - 8}" text-anchor="middle">Hours until every street is clear</text>`
-  if (deadline < xMax) svg += `<text class="chart-label" x="${x(deadline) + 6}" y="${M.t + 16}" fill="#8592a3">past ${deadline} h</text>`
-  for (const algo of Object.keys(ALGO)) {
-    const pts = runs.filter((d) => d.algo === algo).sort((a, b) => a.k - b.k)
-    if (!pts.length) continue
-    svg += `<polyline fill="none" stroke="${ALGO[algo].color}" stroke-width="${algo === selAlgo ? 2.5 : 1.5}" opacity="${algo === selAlgo ? 1 : 0.55}" points="${pts.map((d) => `${x(d.r.fleet_makespan_hours)},${y(d.r.fleet_total_cost)}`).join(' ')}"/>`
-    for (const d of pts) {
-      const sel = algo === selAlgo && d.k === selK
-      svg += `<circle cx="${x(d.r.fleet_makespan_hours)}" cy="${y(d.r.fleet_total_cost)}" r="${sel ? 7 : 3.5}" fill="${sel ? '#fff' : ALGO[algo].color}" stroke="${ALGO[algo].color}" stroke-width="${sel ? 3 : 0}"><title>${ALGO[algo].label}, ${d.k} plow${d.k > 1 ? 's' : ''}: ${money(d.r.fleet_total_cost)}, ${hours(d.r.fleet_makespan_hours)}</title></circle>`
-      if (algo === 'chinese_postman') svg += `<text class="chart-axis" x="${x(d.r.fleet_makespan_hours) + 6}" y="${y(d.r.fleet_total_cost) - 7}">${d.k}</text>`
+/** Draw every plow where it is `share` of the way through the night. */
+function drawAt(share) {
+  state.t = share
+  const run = state.data.runs[state.algo][String(state.k)]
+  const hours = measure(run).hours * share
+  const km = hours * state.model.speed
+  for (const p of plows) {
+    const done = []
+    let here = null
+    for (let a = 0; a < p.parts.length; a++) {
+      const pts = p.parts[a]
+      const c = p.cum[a]
+      if (c[0] > km) break
+      if (c[c.length - 1] <= km) {
+        done.push(pts)
+        here = pts[pts.length - 1]
+        continue
+      }
+      let lo = 0
+      let hi = c.length - 1
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1
+        if (c[mid] <= km) lo = mid
+        else hi = mid
+      }
+      const f = (km - c[lo]) / (c[hi] - c[lo] || 1)
+      here = [pts[lo][0] + f * (pts[hi][0] - pts[lo][0]), pts[lo][1] + f * (pts[hi][1] - pts[lo][1])]
+      done.push(pts.slice(0, lo + 1).concat([here]))
+      break
+    }
+    p.line.setLatLngs(done.length ? done : [p.start, p.start])
+    if (here) {
+      p.dot.setLatLng(here)
+      p.dot.setStyle({ opacity: 1, fillOpacity: 1 })
+    } else {
+      p.dot.setStyle({ opacity: 0, fillOpacity: 0 })
     }
   }
-  svg += '</svg>'
-  const legend = Object.entries(ALGO).map(([, a]) => `<span style="--c:${a.color}">${a.label}</span>`).join('')
-  $('chart').innerHTML = svg + `<div class="legend">${legend}<span style="--c:transparent">numbers: plows, on the Chinese postman line</span></div>`
+  $('clock').textContent = clock(hours)
+  $('time').value = Math.round(share * 1000)
+}
+
+function play() {
+  if (state.playing) {
+    state.playing = false
+    $('play').textContent = '▶'
+    $('play').setAttribute('aria-label', 'Replay the night')
+    return
+  }
+  state.playing = true
+  $('play').textContent = '❚❚'
+  $('play').setAttribute('aria-label', 'Pause')
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  let share = state.t >= 1 ? 0 : state.t
+  let last = performance.now()
+  const step = (now) => {
+    if (!state.playing) return
+    share = Math.min(1, share + (now - last) / 1000 / (reduced ? 4 : REPLAY_SECONDS))
+    last = now
+    drawAt(share)
+    if (share < 1) requestAnimationFrame(step)
+    else play()
+  }
+  requestAnimationFrame(step)
+}
+
+/* ---------- state in the address bar ---------- */
+
+function saveURL() {
+  const d = defaultModel()
+  const q = new URLSearchParams({ b: state.data.borough, s: state.data.scenario, d: state.deadline })
+  if (state.manual) {
+    q.set('a', state.algo)
+    q.set('k', state.k)
+  }
+  if (state.model.day !== d.day) q.set('cd', state.model.day)
+  if (state.model.km !== d.km) q.set('ck', state.model.km)
+  if (state.model.speed !== d.speed) q.set('cv', state.model.speed)
+  history.replaceState(null, '', '?' + q)
 }
 
 async function loadArea() {
   const b = $('borough').value
   const s = $('scenario').value
-  $('verdict').textContent = 'Loading the street network…'
-  state.data = await getJSON(`data/${b}_${s}.json`)
+  $('headline').textContent = 'Loading the street network…'
+  try {
+    state.data = await getData(`data/${b}_${s}.json.gz`)
+  } catch (e) {
+    $('headline').textContent = 'The data could not be loaded'
+    $('verdict').textContent = e.message
+    return
+  }
   drawNetwork()
-  renderVerdict()
-  const params = new URLSearchParams({ b, s, d: $('deadline').value })
-  history.replaceState(null, '', '?' + params)
+  render()
+}
+
+/* ---------- wiring ---------- */
+
+function option(select, value, text) {
+  const o = document.createElement('option')
+  o.value = value
+  o.textContent = text
+  select.append(o)
+}
+
+function number(id, fallback, min) {
+  const v = Number($(id).value)
+  return Number.isFinite(v) && v >= min ? v : fallback
 }
 
 async function main() {
-  state.index = await getJSON('data/index.json')
-  for (const [k, v] of Object.entries(state.index.boroughs)) option($('borough'), k, v.name)
+  state.index = await getData('data/index.json')
+  state.model = defaultModel()
+  const boroughs = Object.entries(state.index.boroughs).sort((a, b) => a[1].name.localeCompare(b[1].name, 'fr'))
+  for (const [k, v] of boroughs) option($('borough'), k, v.name)
   for (const [k, v] of Object.entries(state.index.scenarios)) option($('scenario'), k, v)
   for (const [k, v] of Object.entries(ALGO)) option($('algorithm'), k, v.label)
+  for (const h of DEADLINES) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.dataset.h = h
+    b.textContent = `${h} h`
+    $('deadline-pills').append(b)
+  }
+
   const q = new URLSearchParams(location.search)
-  $('borough').value = q.get('b') || 'verdun'
-  $('scenario').value = q.get('s') || 'p2'
-  if (q.get('d')) $('deadline').value = q.get('d')
+  $('borough').value = state.index.boroughs[q.get('b')] ? q.get('b') : 'outremont'
+  $('scenario').value = state.index.scenarios[q.get('s')] ? q.get('s') : 'p1'
+  if (DEADLINES.includes(Number(q.get('d')))) state.deadline = Number(q.get('d'))
+  if (ALGO[q.get('a')] && state.index.fleet.includes(Number(q.get('k')))) {
+    state.algo = q.get('a')
+    state.k = Number(q.get('k'))
+    state.manual = true
+  }
+  for (const [key, field, min] of [['cd', 'day', 0], ['ck', 'km', 0], ['cv', 'speed', 1]]) {
+    const v = Number(q.get(key))
+    if (q.has(key) && Number.isFinite(v) && v >= min) state.model[field] = v
+  }
+
   initMap()
-  $('borough').addEventListener('change', loadArea)
-  $('scenario').addEventListener('change', loadArea)
-  $('deadline').addEventListener('change', () => { renderVerdict(); history.replaceState(null, '', '?' + new URLSearchParams({ b: $('borough').value, s: $('scenario').value, d: $('deadline').value })) })
-  $('algorithm').addEventListener('change', renderRun)
-  $('plows').addEventListener('input', renderRun)
+  const reset = () => {
+    state.manual = false
+    state.t = 1
+  }
+  $('borough').addEventListener('change', () => { reset(); loadArea() })
+  $('scenario').addEventListener('change', () => { reset(); loadArea() })
+  $('deadline-pills').addEventListener('click', (e) => {
+    const b = e.target.closest('button')
+    if (!b) return
+    state.deadline = Number(b.dataset.h)
+    reset()
+    render()
+  })
+  $('fleet').addEventListener('click', (e) => {
+    const b = e.target.closest('button.row')
+    if (!b) return
+    state.k = Number(b.dataset.k)
+    state.manual = true
+    state.t = 1
+    render()
+  })
+  $('algorithm').addEventListener('change', () => {
+    state.algo = $('algorithm').value
+    state.manual = true
+    state.t = 1
+    render()
+  })
+  for (const id of ['c-day', 'c-km', 'c-speed']) {
+    $(id).addEventListener('change', () => {
+      state.model = { day: number('c-day', state.model.day, 0), km: number('c-km', state.model.km, 0), speed: number('c-speed', state.model.speed, 1) }
+      reset()
+      render()
+    })
+  }
+  $('c-reset').addEventListener('click', () => {
+    state.model = defaultModel()
+    reset()
+    render()
+  })
+  if (q.has('cd') || q.has('ck') || q.has('cv')) $('costs').open = true
+  $('play').addEventListener('click', play)
+  $('time').addEventListener('input', () => {
+    if (state.playing) play()
+    drawAt(Number($('time').value) / 1000)
+  })
+  addEventListener('resize', () => {
+    if (!state.data || !outline) return
+    renderFleet()
+    map.invalidateSize()
+    map.fitBounds(outline.getBounds(), { padding: [24, 24], animate: false })
+  })
   await loadArea()
 }
 
 main().catch((e) => {
-  $('verdict').textContent = 'The data could not be loaded: ' + e.message
+  $('headline').textContent = 'The page could not start'
+  $('verdict').textContent = e.message
 })

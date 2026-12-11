@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 
-from snowroute.graph import BOROUGH_BBOX, DEFAULT_GRAPH, load_borough
+from snowroute.graph import boroughs, load_borough
 from snowroute.simulate import ALGORITHMS, SCENARIOS, pick_depot, run_one
 
 
@@ -23,14 +23,13 @@ def _plows(text: str) -> list[int]:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--borough", choices=sorted(BOROUGH_BBOX), default="verdun")
+    parser.add_argument("--borough", choices=sorted(boroughs()), default="verdun")
     parser.add_argument("--scenario", choices=sorted(SCENARIOS), default="p2")
     parser.add_argument("--plows", type=_plows, default=[1, 2, 3, 4])
     parser.add_argument("--algorithms", nargs="+", choices=sorted(ALGORITHMS), default=list(ALGORITHMS))
-    parser.add_argument("--graph", default=str(DEFAULT_GRAPH))
     args = parser.parse_args(argv)
 
-    G = load_borough(args.graph, args.borough, args.scenario)
+    G = load_borough(args.borough, args.scenario)
     depot = pick_depot(G)
     km = sum(float(d["length"]) for *_, d in G.edges(data=True)) / 1000
     scenario = SCENARIOS[args.scenario].lower()
