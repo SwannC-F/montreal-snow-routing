@@ -66,7 +66,9 @@ button, select, input { font: inherit; color: inherit; }
   font-size: 14px;
   padding: 4px 4px 4px 0;
   cursor: pointer;
-  max-width: 100%;
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 h1 { font-size: 34px; line-height: 1.1; font-weight: 700; letter-spacing: -0.015em; margin: 10px 0 10px; }
 .verdict { color: var(--ink-2); margin: 0 0 18px; }
@@ -108,7 +110,7 @@ h1 { font-size: 34px; line-height: 1.1; font-weight: 700; letter-spacing: -0.015
 .fleet .track { position: relative; height: 8px; }
 .fleet .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: #c3d1e4; }
 .fleet .t, .fleet .c { text-align: right; }
-.fleet .t { color: var(--ink-3); font-size: 13px; }
+.fleet .t { color: var(--ink-3); font-size: 13px; white-space: nowrap; }
 .fleet .row.late { color: #9b8378; }
 .fleet .row.late .fill { background: var(--late); }
 .fleet .row.pick { color: var(--red); font-weight: 600; }
@@ -136,6 +138,49 @@ h1 { font-size: 34px; line-height: 1.1; font-weight: 700; letter-spacing: -0.015
 .cost-grid .unit { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .hint { font-size: 12px; color: var(--ink-3); margin: 8px 0 0; }
 .hint button { border: 0; background: none; padding: 0; color: var(--red); text-decoration: underline; cursor: pointer; font-size: 12px; }
+
+/* The whole-city view: one row per borough, the borough list replaces the fleet bars. */
+body[data-mode='city'] #fleet,
+body[data-mode='city'] .player,
+body[data-mode='borough'] #city,
+body[data-mode='borough'] .legend { display: none; }
+.fleet.city .row, .fleet.city .cap { grid-template-columns: minmax(0, 118px) 1fr 54px 24px 62px; }
+.fleet.city .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet.city .k { text-align: right; font-weight: 600; }
+.fleet.city .row.hover .fill { background: var(--red); }
+.fleet.city .row.hover { color: var(--red); }
+.leaflet-tooltip.count {
+  background: #fff;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(15, 31, 58, 0.25);
+  color: var(--ink);
+  font: 600 12px/1 var(--font);
+  padding: 4px 7px;
+}
+.leaflet-tooltip.count::before { display: none; }
+.legend {
+  position: absolute;
+  left: 500px;
+  right: 0;
+  bottom: 0;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  padding: 0 28px;
+  border-top: 1px solid var(--rule);
+  background: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(6px);
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 7px; vertical-align: -2px; border: 1px solid var(--ink); }
+.legend i.ok { background: rgba(159, 182, 212, 0.55); }
+.legend i.miss { background: rgba(201, 181, 171, 0.55); }
+.legend b { display: inline-block; background: #fff; border-radius: 999px; box-shadow: 0 1px 4px rgba(15, 31, 58, 0.25); padding: 2px 7px; margin-right: 7px; font-size: 12px; }
+.legend .go { margin-left: auto; color: var(--ink-3); }
 
 /* The replay bar under the map. */
 .player {
@@ -192,7 +237,10 @@ td .note { display: block; font-size: 12px; color: var(--ink-3); font-weight: 40
   .hero { height: auto; min-height: 0; display: flex; flex-direction: column; }
   .card { position: relative; inset: auto; width: auto; margin: 14px; overflow: visible; order: 1; }
   #map { position: relative; inset: auto; height: 62vh; order: 2; }
-  .player { position: relative; left: auto; order: 3; flex-wrap: wrap; height: auto; padding: 12px 16px; }
+  .player, .legend { position: relative; left: auto; order: 3; flex-wrap: wrap; height: auto; padding: 12px 16px; }
+  .legend .go { margin-left: 0; }
+  .fleet.city .row, .fleet.city .cap { grid-template-columns: minmax(0, 1fr) 56px 22px 62px; }
+  .fleet.city .track, .fleet.city .deadline, .fleet.city .cap span:nth-child(2) { display: none; }
   .key { max-width: none; }
   .watermark { width: 420px; height: 420px; right: -120px; top: auto; bottom: 140px; }
   h1 { font-size: 28px; }
