@@ -1,30 +1,27 @@
-"""Precompute every run the web page can show, as small JSON files.
+"""Precompute every run the web page can show, as gzipped JSON files.
 
-    python -m snowroute.export            # writes site/data/
+    python -m snowroute.export            # writes site/data/, about 15 minutes
+    python -m snowroute.export --borough outremont
 
 One file per borough and scenario holds the street network (nodes and segments with their
 priority), and for each algorithm and fleet size the measured metrics and each plow's route as
-a list of node indices. The page draws everything from these files: there is no server.
+a list of node indices. The page draws everything from these files: there is no server, so it
+opens instantly, and the cost model and the replay run in the browser.
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 from datetime import date
 from pathlib import Path
 
 from snowroute.cost import COST_PER_KM, DAILY_FIXED, HOURLY_NORMAL, HOURLY_OVERTIME, SPEED_KMH
-from snowroute.graph import BOROUGH_BBOX, DEFAULT_GRAPH, load_borough, service_points
+from snowroute.graph import boroughs, load_borough, service_points
 from snowroute.simulate import ALGORITHMS, SCENARIOS, pick_depot, run_one
 
-BOROUGHS = {
-    "outremont": "Outremont",
-    "verdun": "Verdun",
-    "anjou": "Anjou",
-    "rdp_pat": "Rivière-des-Prairies–Pointe-aux-Trembles",
-}
-FLEET = range(1, 9)
+FLEET = range(1, 13)
 METRICS = (
     "fleet_total_cost",
     "fleet_total_distance_km",
@@ -39,7 +36,7 @@ OUT = Path(__file__).resolve().parents[1] / "site" / "data"
 
 
 def export_one(borough: str, scenario: str) -> dict:
-    G = load_borough(DEFAULT_GRAPH, borough, scenario)
+    G = load_borough(borough, scenario)
     nodes = list(G.nodes())
     index = {n: i for i, n in enumerate(nodes)}
     depot = pick_depot(G)
@@ -50,7 +47,7 @@ def export_one(borough: str, scenario: str) -> dict:
             r = run_one(G, algorithm, k, depot)
             runs[algorithm][str(k)] = {
                 **{m: round(float(r[m]), 3) for m in METRICS},
-                "plow_km": [round(float(v["distance_km"]), 2) for v in r["vehicles"]],
+                "plow_km": [round(float(km), 3) for km in r["plow_km"]],
                 "paths": [[index[n] for n in path if n in index] for path in r.get("paths", [])],
             }
     seen = set()
@@ -63,10 +60,11 @@ def export_one(borough: str, scenario: str) -> dict:
         segments.append([key[0], key[1], int(d.get("priority", 4))])
     return {
         "borough": borough,
-        "name": BOROUGHS[borough],
+        "name": boroughs()[borough]["name"],
         "scenario": scenario,
         "network_km": round(sum(float(d["length"]) for *_, d in G.edges(data=True)) / 1000, 2),
         "dropped_km": round(G.graph.get("dropped_km", 0.0), 2),
+        "joined_km": round(G.graph.get("joined_km", 0.0), 2),
         "nodes": [[round(float(G.nodes[n]["x"]), 5), round(float(G.nodes[n]["y"]), 5)] for n in nodes],
         "segments": segments,
         "runs": runs,
@@ -76,12 +74,15 @@ def export_one(borough: str, scenario: str) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--borough", action="append", choices=sorted(boroughs()), help="only these boroughs")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     points = service_points()
     index = {
         "generated": date.today().isoformat(),
-        "boroughs": {b: {"name": n, "bbox": BOROUGH_BBOX[b]} for b, n in BOROUGHS.items()},
+        "boroughs": {
+            slug: {"name": b["name"], "short": b["short"], "outline": b["outline"]} for slug, b in boroughs().items()
+        },
         "scenarios": SCENARIOS,
         "algorithms": list(ALGORITHMS),
         "fleet": list(FLEET),
@@ -99,11 +100,15 @@ def main() -> None:
         },
     }
     (args.out / "index.json").write_text(json.dumps(index, ensure_ascii=False, separators=(",", ":")))
-    for borough in BOROUGHS:
+    for old in args.out.glob("*_p[123].json"):
+        old.unlink()  # the previous format, uncompressed
+    for borough in args.borough or boroughs():
         for scenario in SCENARIOS:
             data = export_one(borough, scenario)
-            path = args.out / f"{borough}_{scenario}.json"
-            path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+            path = args.out / f"{borough}_{scenario}.json.gz"
+            # mtime=0 keeps the file identical from one export to the next when nothing changed.
+            with open(path, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as f:
+                f.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode())
             best = min(data["runs"]["chinese_postman"].items(), key=lambda kv: kv[1]["fleet_total_cost"])
             print(f"{path.name}: {path.stat().st_size / 1e3:.0f} kB, cheapest Chinese postman fleet = {best[0]} plows")
 

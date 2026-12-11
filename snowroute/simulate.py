@@ -178,6 +178,7 @@ def simulate(G, paths: list) -> dict:
     return {
         "fleet_total_cost": fleet_result["fleet_total_cost"],
         "fleet_total_distance_km": total_distance_km,
+        "plow_km": vehicle_dists,  # as replayed, which the cost and the makespan are computed from
         "fleet_makespan_hours": makespan_hours,
         "deadhead_ratio_pct": deadhead_ratio_pct,
         "network_km": network_km,

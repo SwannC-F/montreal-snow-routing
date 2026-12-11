@@ -4,86 +4,85 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Clearing Montreal's streets: how many snowplows, which routes</title>
-  <meta name="description" content="Snowplow routing for four Montreal boroughs: four routing strategies, a cost model and the fleet size that clears a borough in time at the lowest cost.">
+  <meta name="description" content="Snowplow routing for Montreal's 19 boroughs: four routing strategies, an editable cost model, and the cheapest fleet that clears every street by a deadline.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
-  <header class="masthead">
-    <p class="kicker">Operations study, four Montreal boroughs</p>
-    <h1>How many snowplows does a borough need, and which routes should they drive?</h1>
-    <p class="lede">
-      Every plow costs at least $500 a day, so a bigger fleet clears the streets sooner but costs more.
-      Pick a borough, a priority rule and a deadline: the page finds the cheapest fleet that meets it,
-      and shows every plow's route.
-    </p>
-  </header>
+  <section class="hero">
+    <svg class="watermark" viewBox="2400 0 4800 4800" aria-hidden="true"><use href="#leaf"/></svg>
+    <div id="map" role="img" aria-label="Map of the borough's streets and each plow's route"></div>
+
+    <div class="card">
+      <div class="where">
+        <svg class="flag" viewBox="0 0 9600 4800" aria-hidden="true"><rect width="9600" height="4800" fill="#d52b1e"/><rect x="2400" width="4800" height="4800" fill="#fff"/><use href="#leaf"/></svg>
+        <label class="sr" for="borough">Borough</label>
+        <select id="borough"></select>
+      </div>
+      <h1 id="headline">Loading the street network…</h1>
+      <p id="verdict" class="verdict"></p>
+
+      <fieldset class="pills" id="deadline-pills">
+        <legend>Every street clear within</legend>
+      </fieldset>
+
+      <div class="fleet" id="fleet" role="group" aria-label="Fleet sizes, time to clear every street and cost. Pick one to see its routes."></div>
+
+      <div class="choices">
+        <label>Streets cleared first<select id="scenario"></select></label>
+        <label>Routing method<select id="algorithm"></select></label>
+      </div>
+
+      <details class="costs" id="costs">
+        <summary>Cost model <span id="cost-summary"></span></summary>
+        <div class="cost-grid">
+          <label>Per plow, per day <span class="unit">$</span><input id="c-day" type="number" min="0" step="50" inputmode="decimal"></label>
+          <label>Per km driven <span class="unit">$</span><input id="c-km" type="number" min="0" step="0.1" inputmode="decimal"></label>
+          <label>Plow speed <span class="unit">km/h</span><input id="c-speed" type="number" min="1" max="60" step="1" inputmode="decimal"></label>
+        </div>
+        <p class="hint">Hours past eight in a day cost $1.30 instead of $1.10, as in the course's model. <button type="button" id="c-reset">Use the course's values</button></p>
+      </details>
+    </div>
+
+    <div class="player">
+      <button type="button" id="play" aria-label="Replay the night">▶</button>
+      <span class="clock" id="clock">0 h 00</span>
+      <input id="time" type="range" min="0" max="1000" value="1000" aria-label="Time since the plows left">
+      <span class="end" id="end"></span>
+      <span class="key" id="key"></span>
+    </div>
+  </section>
 
   <main>
-    <section class="controls" aria-label="Choices">
-      <label>Borough
-        <select id="borough"></select>
-      </label>
-      <label>Streets cleared first
-        <select id="scenario"></select>
-      </label>
-      <label>Every street clear within
-        <select id="deadline">
-          <option value="4">4 hours</option>
-          <option value="6">6 hours</option>
-          <option value="8" selected>8 hours</option>
-          <option value="12">12 hours</option>
-          <option value="24">24 hours</option>
-        </select>
-      </label>
-    </section>
-
-    <section class="answer" aria-live="polite">
-      <p id="verdict" class="verdict">Loading the street network…</p>
-    </section>
-
-    <section class="explore">
-      <div class="map-wrap">
-        <div id="map" role="img" aria-label="Map of the borough's streets and each plow's route"></div>
-        <p class="map-note" id="map-note"></p>
-      </div>
-      <aside class="side">
-        <label>Routing method
-          <select id="algorithm"></select>
-        </label>
-        <label>Plows: <output id="plows-out">3</output>
-          <input id="plows" type="range" min="1" max="8" value="3">
-        </label>
-        <dl class="figures" id="figures"></dl>
-        <p class="method-note" id="method-note"></p>
-      </aside>
-    </section>
-
-    <section class="tradeoff">
-      <h2>Cost against time to clear every street</h2>
-      <p class="sub">Each line is a routing method, each dot a fleet of 1 to 8 plows. Down and to the left is better. The shaded band is past your deadline.</p>
-      <div id="chart"></div>
+    <section class="compare">
+      <h2>The same fleet, routed four ways</h2>
+      <p class="sub" id="compare-sub"></p>
+      <table id="compare"></table>
     </section>
 
     <section class="notes">
       <h2>What is behind the numbers</h2>
       <ul>
-        <li><strong>Streets.</strong> The OpenStreetMap road network of Montreal, cut to a rectangle around each borough. Street stubs that the rectangle cuts off from the rest are left out, the same for every method.</li>
-        <li><strong>Priorities.</strong> Major roads first ranks streets by their road class. Emergency services first also raises every street within 150 m of a fire station or a neighbourhood police post (Montreal open data). Public transit first does the same around metro stations (STM).</li>
-        <li><strong>Costs.</strong> The course's cost model, not the city's budget: $1.10 a km, $500 a day per plow, $1.10 an hour for the first 8 hours and $1.30 after, plows at 10 km/h. Change it and the right fleet changes; the routing comparison does not.</li>
-        <li><strong>Measured, not claimed.</strong> Every route is replayed street by street: the figures are what the plows actually drove, including the kilometres driven without plowing and the share of streets left uncleared.</li>
+        <li><strong>Streets.</strong> The OpenStreetMap drivable network of Montreal, cut along the legal boundary of each of the 19 boroughs (Montreal open data). A street belongs to a borough when both its ends do. A part of a borough that reaches the rest only through streets outside it, such as Île-des-Sœurs in Verdun, is joined to it by the shortest such path, which the plows drive too; the few short stubs a boundary cuts off are left out, for every method alike.</li>
+        <li><strong>Priorities.</strong> Major roads first ranks streets by road class. Emergency services first also raises every street within 150 m of a fire station or a neighbourhood police post (Montreal open data). Public transit first does the same around metro stations (STM).</li>
+        <li><strong>Costs.</strong> The course's cost model, not the city's budget: $500 a day per plow, $1.10 a km, $1.10 an hour for the first 8 hours and $1.30 after, plows at 10 km/h. Change it above: every figure on the page is recomputed from the kilometres each plow drives.</li>
+        <li><strong>Measured, not claimed.</strong> Every route is replayed street by street: the figures are what the plows actually drove, including the kilometres driven with the blade up.</li>
       </ul>
       <p class="credit">
         Academic project at EPITA (operations research, spring 2026) by Clémentine Frenois, Zehra Betül Dinc, Victor Allagnat, Laulita Sibelle Kenmogne Fogang and Swann Charlery-Fontes, reworked by Swann.
+        Not an official publication of the City of Montreal.
         <a href="https://github.com/SwannC-F/montreal-snow-routing">Code and method on GitHub</a>.
       </p>
     </section>
   </main>
 
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <path id="leaf" d="m4890 4430-45-863a95 95 0 0 1 111-98l859 151-116-320a65 65 0 0 1 20-73l941-762-212-99a65 65 0 0 1-34-79l186-572-542 115a65 65 0 0 1-73-38l-105-247-423 454a65 65 0 0 1-111-57l204-1052-327 189a65 65 0 0 1-91-27l-332-652-332 652a65 65 0 0 1-91 27l-327-189 204 1052a65 65 0 0 1-111 57l-423-454-105 247a65 65 0 0 1-73 38l-542-115 186 572a65 65 0 0 1-34 79l-212 99 941 762a65 65 0 0 1 20 73l-116 320 859-151a95 95 0 0 1 111 98l-45 863z"/>
+  </svg>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

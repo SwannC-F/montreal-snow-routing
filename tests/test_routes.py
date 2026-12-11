@@ -2,13 +2,13 @@
 
 import pytest
 
-from snowroute.graph import DEFAULT_GRAPH, load_borough, service_points
+from snowroute.graph import boroughs, load_borough, service_points
 from snowroute.simulate import ALGORITHMS, pick_depot, run_one
 
 
 @pytest.fixture(scope="module")
 def outremont():
-    return load_borough(DEFAULT_GRAPH, "outremont", "p1")
+    return load_borough("outremont", "p1")
 
 
 @pytest.mark.slow
@@ -40,3 +40,38 @@ def test_service_points_are_sourced() -> None:
     assert {"fire station", "police post"} <= {p["kind"] for p in points["emergency"]}
     assert all(p["kind"] == "metro station" for p in points["transit"])
     assert points["sources"] and points["retrieved"]
+
+
+def test_all_nineteen_boroughs_are_known() -> None:
+    known = boroughs()
+    assert len(known) == 19
+    assert {"outremont", "verdun", "anjou", "rdp_pat"} <= set(known)
+
+
+@pytest.mark.slow
+def test_a_borough_keeps_only_its_own_streets() -> None:
+    G = load_borough("le_plateau_mont_royal", "p2")
+    slug_index = 6  # position of Le Plateau-Mont-Royal in the sorted list of boroughs
+    assert {d["borough"] for _, d in G.nodes(data=True)} == {slug_index}
+    assert G.graph["dropped_km"] < 0.05 * sum(d["length"] for *_, d in G.edges(data=True)) / 1000
+
+
+@pytest.mark.slow
+def test_each_plows_kilometres_add_up_to_the_fleet_figures(outremont) -> None:
+    """The page recomputes cost and time from each plow's kilometres: they must be the replayed ones."""
+    from snowroute.cost import cost_fleet
+
+    for algorithm in ALGORITHMS:
+        r = run_one(outremont, algorithm, 3, pick_depot(outremont))
+        assert sum(r["plow_km"]) == pytest.approx(r["fleet_total_distance_km"])
+        assert cost_fleet(r["plow_km"])["fleet_total_cost"] == pytest.approx(r["fleet_total_cost"])
+
+
+@pytest.mark.slow
+def test_ile_des_soeurs_stays_in_verdun() -> None:
+    """The island reaches the rest of Verdun only by bridges outside the boundary: it is joined, not dropped."""
+    G = load_borough("verdun", "p2")
+    km = sum(d["length"] for *_, d in G.edges(data=True)) / 1000
+    assert km > 150
+    assert G.graph["dropped_km"] < 1
+    assert 0 < G.graph["joined_km"] < 3
